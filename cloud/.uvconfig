@@ -1,0 +1,12 @@
+# UV mirror configuration for faster package downloads in China
+# This file is read by uv when UV_CONFIG_FILE environment variable points to it
+# Alternatively, set UV_INDEX environment variable directly
+
+[index]
+# Use Aliyun PyPI mirror
+url = "https://mirrors.aliyun.com/pypi/simple/"
+
+# Alternative mirrors:
+# Tsinghua: https://pypi.tuna.tsinghua.edu.cn/simple/
+# Tencent: https://mirrors.cloud.tencent.com/pypi/simple/
+# Douban: https://pypi.doubanio.com/simple/
