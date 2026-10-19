@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent
 def main():
     env = os.environ.copy()
     env.setdefault("UV_CACHE_DIR", str(ROOT / "data" / "uv-build-cache"))
-    # Use Aliyun PyPI mirror for faster downloads in China
-    env.setdefault("UV_INDEX", "https://mirrors.aliyun.com/pypi/simple/")
+    # Use Tsinghua PyPI mirror for faster downloads in China
+    env.setdefault("UV_INDEX", "https://pypi.tuna.tsinghua.edu.cn/simple/")
     command = [
         "uv",
         "run",
