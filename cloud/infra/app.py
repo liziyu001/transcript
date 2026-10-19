@@ -115,7 +115,7 @@ def statement(actions, resources):
     return {"Effect": "Allow", "Action": actions, "Resource": resources}
 
 
-def synth(outdir):
+def synth(outdir, existing_ots=False):
     storage = new_stack()
     bucket = param(storage, "BucketName", allowed_pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
     instance = param(
@@ -143,32 +143,33 @@ def synth(outdir):
         },
         retain=True,
     )
-    resource(
-        storage,
-        "Instance",
-        "ALIYUN::OTS::Instance",
-        {
-            "InstanceName": instance,
-            "ClusterType": "HYBRID",
-            "Network": "NORMAL",
-        },
-        retain=True,
-    )
-    table = resource(
-        storage,
-        "Records",
-        "ALIYUN::OTS::Table",
-        {
-            "InstanceName": {"Fn::GetAtt": ["Instance", "InstanceName"]},
-            "TableName": "transcript_records",
-            "TimeToLive": -1,
-            "MaxVersions": 1,
-            "PrimaryKey": [{"Name": "kind", "Type": "STRING"}, {"Name": "id", "Type": "STRING"}],
-            "ReservedThroughput": {"Read": 0, "Write": 0},
-        },
-        retain=True,
-    )
-    table.add_override("DependsOn", ["Instance"])
+    if not existing_ots:
+        resource(
+            storage,
+            "Instance",
+            "ALIYUN::OTS::Instance",
+            {
+                "InstanceName": instance,
+                "ClusterType": "HYBRID",
+                "Network": "NORMAL",
+            },
+            retain=True,
+        )
+        table = resource(
+            storage,
+            "Records",
+            "ALIYUN::OTS::Table",
+            {
+                "InstanceName": {"Fn::GetAtt": ["Instance", "InstanceName"]},
+                "TableName": "transcript_records",
+                "TimeToLive": -1,
+                "MaxVersions": 1,
+                "PrimaryKey": [{"Name": "kind", "Type": "STRING"}, {"Name": "id", "Type": "STRING"}],
+                "ReservedThroughput": {"Read": 0, "Write": 0},
+            },
+            retain=True,
+        )
+        table.add_override("DependsOn", ["Instance"])
     output(storage, "BucketOutput", bucket)
     output(storage, "InstanceOutput", instance)
 
@@ -350,4 +351,6 @@ def synth(outdir):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "ros.out")
-    synth(parser.parse_args().out.resolve())
+    parser.add_argument("--existing-ots", action="store_true", help="Reuse existing OTS instance")
+    args = parser.parse_args()
+    synth(args.out.resolve(), existing_ots=args.existing_ots)

@@ -20,7 +20,7 @@ Edit **`cloud/.env.local`**. Supply five values:
 | `TC_BUCKET` | Globally unique OSS bucket name |
 | `TC_OTS_INSTANCE` | New Tablestore instance name |
 
-`init` generates `TC_PANEL_TOKEN`. Defaults: `TC_REGION=cn-beijing`, `TC_PREFIX=transcript`. To use an existing bucket in this region, set `TC_EXISTING_BUCKET=true`; otherwise deployment creates it. Existing Tablestore instances cannot be adopted automatically. For temporary STS credentials, also fill `ALIBABA_CLOUD_SECURITY_TOKEN` and refresh it before expiry.
+`init` generates `TC_PANEL_TOKEN`. Defaults: `TC_REGION=cn-beijing`, `TC_PREFIX=transcript`. To use an existing bucket in this region, set `TC_EXISTING_BUCKET=true`; otherwise deployment creates it. To use an existing Tablestore instance in this region, set `TC_EXISTING_OTS_INSTANCE=true`; otherwise deployment creates it. Existing resources cannot be adopted automatically by ROS but can be reused by setting these flags. For temporary STS credentials, also fill `ALIBABA_CLOUD_SECURITY_TOKEN` and refresh it before expiry.
 
 Enable OSS, Tablestore, Function Compute, CloudFlow, SLS, ROS and DashScope in your Alibaba account. The deployment identity needs permission to manage the resources in `cloud/infra/app.py`, including RAM roles/policies and role assignment, and upload code/audio to OSS. The shipped model/endpoints target Beijing. Changing the region alone does not migrate data or make a model available elsewhere.
 
@@ -49,7 +49,7 @@ Credentials come directly from the env file: no temporary shell variables, CLI l
 | `python cloudctl.py destroy` | Alias of `down`, with the same data retention |
 | `docker compose down` | Stop local panel; preserve its volume |
 
-**`down`/`destroy` retain the storage stack, OSS objects and Tablestore records. Storage charges can continue.** `up` reuses storage and recreates compute. Let active jobs finish before taking cloud compute down. Permanent erasure requires explicit deletion of the retained bucket/Tablestore resources through Alibaba Cloud; there is no automated data-purge command. Existing buckets are never taken over or deleted.
+**`down`/`destroy` retain the storage stack, OSS objects and Tablestore records. Storage charges can continue.** `up` reuses storage and recreates compute. Let active jobs finish before taking cloud compute down. Permanent erasure requires explicit deletion of the retained bucket/Tablestore resources through Alibaba Cloud; there is no automated data-purge command. Existing buckets and OTS instances are never taken over or deleted by ROS.
 
 After changing code or cloud secrets:
 

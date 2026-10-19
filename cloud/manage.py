@@ -11,11 +11,11 @@ from ops.config import ENV_FILE, ROOT, Config, initialize, read_env, write_value
 from ops.deployment import Deployment, failure_message
 
 
-def build(offline=False):
+def build(offline=False, config=None):
     from infra.app import synth
     from scripts.build import main
 
-    synth(ROOT / "ros.out")
+    synth(ROOT / "ros.out", existing_ots=config.existing_ots_instance if config else False)
     if offline:
         os.environ["UV_OFFLINE"] = "true"
     main()
@@ -89,8 +89,9 @@ def main(argv=None):
         return initialize(args.env_file)
     if args.command == "migrate":
         return migrate(args.env_file)
+    config = Config.load(args.env_file) if args.command != "build" else None
     if args.command == "build":
-        return build(args.offline)
+        return build(args.offline, config)
     if args.command == "test":
         subprocess.run(
             [
@@ -111,7 +112,7 @@ def main(argv=None):
     config = Config.load(args.env_file)
     if args.command == "plan":
         print(
-            f"Region: {config.region}\nStack prefix: {config.prefix}\nBucket: {config.bucket}\nTablestore: {config.instance}\nExisting bucket: {config.existing_bucket}"
+            f"Region: {config.region}\nStack prefix: {config.prefix}\nBucket: {config.bucket}\nTablestore: {config.instance}\nExisting bucket: {config.existing_bucket}\nExisting OTS instance: {config.existing_ots_instance}"
         )
         print(
             "up: ensure storage, upload package, create/update app; down: delete app only, retain all data. No cloud requests made."
@@ -120,7 +121,7 @@ def main(argv=None):
     deployment = Deployment(config)
     if args.command in {"up", "deploy", "redeploy"}:
         if not args.no_build:
-            build(args.offline)
+            build(args.offline, config)
         return deployment.up()
     if args.command in {"down", "destroy"}:
         return deployment.down()

@@ -70,6 +70,7 @@ class Config:
     bucket: str
     instance: str
     existing_bucket: bool
+    existing_ots_instance: bool
     values: dict
     path: Path
 
@@ -110,6 +111,9 @@ class Config:
         existing = values.get("TC_EXISTING_BUCKET", "false").lower()
         if existing not in {"true", "false"}:
             raise ValueError("TC_EXISTING_BUCKET must be true or false.")
+        existing_ots = values.get("TC_EXISTING_OTS_INSTANCE", "false").lower()
+        if existing_ots not in {"true", "false"}:
+            raise ValueError("TC_EXISTING_OTS_INSTANCE must be true or false.")
         # Prevent a stale shell token/profile from selecting a different account.
         for name in (
             "ALIBABA_CLOUD_ACCESS_KEY_ID",
@@ -125,6 +129,7 @@ class Config:
             values["TC_BUCKET"],
             values["TC_OTS_INSTANCE"],
             existing == "true",
+            existing_ots == "true",
             values,
             Path(path),
         )

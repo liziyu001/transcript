@@ -108,8 +108,12 @@ class Deployment:
     def template(self, kind):
         name = "TranscriptStorage" if kind == "storage" else "TranscriptApp"
         value = json.loads((ROOT / "ros.out" / f"{name}.json").read_text(encoding="utf-8"))
-        if kind == "storage" and self.config.existing_bucket:
-            value["Resources"].pop("Bucket", None)
+        if kind == "storage":
+            if self.config.existing_bucket:
+                value["Resources"].pop("Bucket", None)
+            if self.config.existing_ots_instance:
+                value["Resources"].pop("Instance", None)
+                value["Resources"].pop("Records", None)
         return value
 
     def parameters(self, kind, manifest=None):
@@ -133,10 +137,13 @@ class Deployment:
             if kind == "storage" and existing["Status"] in {"CREATE_COMPLETE", "UPDATE_COMPLETE"}:
                 print("Storage stack already ready; preserving its resources and ownership.")
                 return existing
-        if kind == "storage" and self.config.existing_bucket:
-            info = self.bucket().get_bucket_info()
-            if info.location not in {self.config.region, "oss-" + self.config.region}:
-                raise ValueError("Existing OSS bucket is in a different region.")
+        if kind == "storage":
+            if self.config.existing_bucket:
+                info = self.bucket().get_bucket_info()
+                if info.location not in {self.config.region, "oss-" + self.config.region}:
+                    raise ValueError("Existing OSS bucket is in a different region.")
+            if self.config.existing_ots_instance:
+                self.validate_ots_instance()
         request = {
             "RegionId": self.config.region,
             "TemplateBody": json.dumps(self.template(kind)),
@@ -190,6 +197,34 @@ class Deployment:
             )
         )
         return oss2.Bucket(auth, f"https://oss-{c.region}.aliyuncs.com", c.bucket)
+
+    def validate_ots_instance(self):
+        """Verify the existing OTS instance is accessible and has the required table."""
+        from tablestore import OTSClient
+
+        c = self.config
+        token = c.values.get("ALIBABA_CLOUD_SECURITY_TOKEN")
+        client = OTSClient(
+            f"https://{c.instance}.{c.region}.ots.aliyuncs.com",
+            c.values["ALIBABA_CLOUD_ACCESS_KEY_ID"],
+            c.values["ALIBABA_CLOUD_ACCESS_KEY_SECRET"],
+            c.instance,
+            sts_token=token,
+        )
+        try:
+            # Verify instance exists and is accessible
+            tables = client.list_table()
+            # Check if the required table exists
+            if "transcript_records" not in tables:
+                print(
+                    f"Warning: OTS instance '{c.instance}' exists but does not have 'transcript_records' table. "
+                    "The table will need to be created manually or through a previous deployment."
+                )
+        except Exception as exc:
+            raise ValueError(
+                f"Cannot access existing OTS instance '{c.instance}' in region {c.region}. "
+                f"Verify the instance name and region are correct. Error: {failure_message(exc)}"
+            ) from exc
 
     def manifest(self):
         manifest = json.loads((ROOT / ".artifacts" / "build.json").read_text(encoding="utf-8"))
