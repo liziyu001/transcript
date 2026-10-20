@@ -22,7 +22,7 @@ Edit **`cloud/.env.local`**. Supply five values:
 
 `init` generates `TC_PANEL_TOKEN`. Defaults: `TC_REGION=cn-beijing`, `TC_PREFIX=transcript`. To use an existing bucket in this region, set `TC_EXISTING_BUCKET=true`; otherwise deployment creates it. To use an existing Tablestore instance in this region, set `TC_EXISTING_OTS_INSTANCE=true`; otherwise deployment creates it. Existing resources cannot be adopted automatically by ROS but can be reused by setting these flags. For temporary STS credentials, also fill `ALIBABA_CLOUD_SECURITY_TOKEN` and refresh it before expiry.
 
-Enable OSS, Tablestore, Function Compute, CloudFlow, SLS, ROS and DashScope in your Alibaba account. The deployment identity needs permission to manage the resources in `cloud/infra/app.py`, including RAM roles/policies and role assignment, and upload code/audio to OSS. The shipped model/endpoints target Beijing. Changing the region alone does not migrate data or make a model available elsewhere.
+Enable OSS, Tablestore, Function Compute, CloudFlow, EventBridge, MNS, SLS, ROS and DashScope in your Alibaba account. The deployment identity needs permission to manage the resources in `cloud/infra/app.py`, including RAM roles/policies and role assignment, and upload code/audio to OSS. The shipped model/endpoints target Beijing. Changing the region alone does not migrate data or make a model available elsewhere.
 
 ```console
 python cloudctl.py up
@@ -78,3 +78,5 @@ The Compose volume `transcript_cloud-studio-data` stores the local queue, logs, 
 To upgrade an older checkout using `cloud/deploy.local.json`, run `python cloudctl.py migrate` once, then `redeploy` and the default Compose command. Migration backs up the env file and preserves credentials. Legacy JSON and `compose.cloud.yaml` are no longer used. The previous implementation remains on `codex/aliyun-cloud`; this checkpoint is `codex/serverless-compose-cleanup`.
 
 See [Architecture](docs/architecture.md) for components, storage, scheduling and recovery.
+
+Completion is event-driven, with manual status queries and retries. See [job handling and EventBridge setup](docs/event-driven-jobs.md) for late results, delivery recovery and rollout requirements.

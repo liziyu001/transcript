@@ -80,25 +80,26 @@ def new_job(service, request_id="request-1"):
 def test_replayed_request_and_worker_do_not_resubmit(service):
     job = new_job(service)
     assert new_job(service)["id"] == job["id"]
-    assert not service.step(job["id"])["done"]
+    assert service.step(job["id"])["done"]
     assert service.require(job["id"])["task_id"] == "task-1"
+    service.query(job["id"])
     assert service.step(job["id"])["done"]
     assert service.step(job["id"])["done"]
     service.provider.submit.assert_called_once()
     assert set(service.require(job["id"])["outputs"]) == {"txt", "json", "vtt", "srt"}
 
 
-def test_ambiguous_submission_requires_recovery(service):
+def test_lost_submission_response_waits_for_event_or_manual_query(service):
     service.provider.submit.side_effect = TimeoutError("secret must not appear in records")
     job = new_job(service)
     service.step(job["id"])
     saved = service.require(job["id"])
-    assert saved["state"] == "needs_attention"
+    assert saved["state"] == "waiting_result"
     assert "secret" not in saved["error"]
-    with pytest.raises(ValueError, match="unknown"):
+    with pytest.raises(ValueError, match="request_id"):
         service.retry(job["id"])
     service.retry(job["id"], "recovered-task")
-    service.step(job["id"])
+    service.query(job["id"])
     service.provider.submit.assert_called_once()
     service.provider.check.assert_called_once_with("recovered-task")
 
@@ -108,13 +109,15 @@ def test_process_death_after_submit_checkpoint(service):
     job.update(state="submitting", lease_until=900)
     service.save(job)
     assert service.step(job["id"])["done"]
-    assert service.require(job["id"])["state"] == "needs_attention"
+    assert service.require(job["id"])["state"] == "waiting_result"
     service.provider.submit.assert_not_called()
 
 
 def test_export_failure_preserves_paid_result(service):
     job = new_job(service)
     service.step(job["id"])
+    saved = service.require(job["id"])
+    service.accept_result(job["id"], saved["submissions"][0]["id"], {"task_status": "SUCCEEDED"})
     service.artifacts.put.side_effect = OSError("disk")
     for _ in range(3):
         service.step(job["id"])
@@ -124,7 +127,7 @@ def test_export_failure_preserves_paid_result(service):
     service.retry(job["id"])
     service.step(job["id"])
     service.provider.submit.assert_called_once()
-    service.provider.check.assert_called_once()
+    service.provider.check.assert_not_called()
     service.reexport(job["id"])
     service.step(job["id"])
     assert service.require(job["id"])["state"] == "completed"
@@ -132,17 +135,27 @@ def test_export_failure_preserves_paid_result(service):
 
 
 def test_active_lease_without_global_job_cap(service):
-    a, b = new_job(service, "request-a"), new_job(service, "request-b")
+    a = new_job(service, "request-a")
+    other = "b" * 64
+    service.register(
+        AudioRegistration(
+            sha256=other,
+            key=f"audio/{other}/source.m4a",
+            title="other",
+            size=10,
+        )
+    )
+    b = service.create(NewJob(audio_id=other, request_id="request-b"))
     service.step(a["id"])
     service.step(b["id"])
-    assert service.require(b["id"])["state"] == "running"
+    assert service.require(b["id"])["state"] == "waiting_result"
     assert service.provider.submit.call_count == 2
     service.step(a["id"])
     assert service.provider.submit.call_count == 2
     b = service.require(b["id"])
     b["lease_until"] = 1100
     service.save(b)
-    assert not service.step(b["id"])["done"]
+    assert service.step(b["id"])["done"]
     with pytest.raises(Conflict):
         service.retry(b["id"])
 
@@ -165,8 +178,7 @@ def test_timeout_keeps_remote_task(service):
     service.clock = lambda: 100000
     service.step(job["id"])
     assert service.require(job["id"])["task_id"] == "task-1"
-    service.retry(job["id"])
-    service.step(job["id"])
+    service.query(job["id"])
     service.provider.submit.assert_called_once()
 
 

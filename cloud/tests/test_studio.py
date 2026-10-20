@@ -161,6 +161,8 @@ def test_legacy_request_identity_and_output_settings(system):
     legacy_payload = request.model_dump(exclude={"output"})
     expected = hashlib.sha256(json.dumps(legacy_payload, sort_keys=True).encode()).hexdigest()[:32]
     assert service.create(request)["id"] == expected
+    service.step(expected)
+    service.query(expected)
     custom = service.create(
         NewJob(
             audio_id=audio["id"],
@@ -169,7 +171,7 @@ def test_legacy_request_identity_and_output_settings(system):
         )
     )
     service.step(custom["id"])
-    service.step(custom["id"])
+    service.query(custom["id"])
     assert set(service.require(custom["id"])["outputs"]) == {"txt"}
     assert "[00:00:01.234]" in service.artifacts.put.call_args.args[1]
 
@@ -214,7 +216,7 @@ def test_local_pipeline_uploads_all_parts_then_dispatches_and_replays(system, tm
     assert len(cloud.all("jobs")) == 2
     for jid in result["remote_ids"]:
         service.step(jid)
-        service.step(jid)
+        service.query(jid)
     resource = catalog.snapshot()["resources"][0]
     assert len(resource["audio"]) == len(resource["parsed"]) == 2
     assert len(resource["outputs"]) == 8
@@ -247,7 +249,7 @@ def test_export_lost_response_does_not_create_another_revision(system, tmp_path)
     audio = register(service)
     remote = service.create(NewJob(audio_id=audio["id"], request_id="parse-once"))
     service.step(remote["id"])
-    service.step(remote["id"])
+    service.query(remote["id"])
     store = LocalStore(tmp_path)
     job = store.create("export", [{"id": identity(URL)}], StudioSettings().model_dump())
     original = cloud.request
@@ -283,7 +285,7 @@ def test_local_restart_pause_cancel_and_cloud_completion(system, tmp_path):
     store.recover()
     assert store.job(job["id"])["state"] == "paused"
     service.step(remote["id"])
-    service.step(remote["id"])
+    service.query(remote["id"])
     Worker(store, cloud).poll_cloud()
     assert store.job(job["id"])["state"] == "completed"
     other = store.create("download", [{"id": identity(URL)}], StudioSettings().model_dump())
@@ -336,14 +338,22 @@ def test_dry_run_never_invokes_scraper_uploader_or_cloud(system, tmp_path):
 
 def test_legacy_concurrency_settings_do_not_limit_cloud_jobs(system):
     service, catalog, _ = system
-    audio = register(service)
     catalog.save_settings(StudioSettings(processing_concurrency=1))
-    jobs = [
-        service.create(NewJob(audio_id=audio["id"], request_id=f"request-{n}")) for n in range(20)
-    ]
+    jobs = []
+    for n in range(20):
+        sha = hashlib.sha256(str(n).encode()).hexdigest()
+        audio = service.register(
+            AudioRegistration(
+                sha256=sha,
+                key=f"audio/{sha}/source.m4a",
+                title=str(n),
+                size=10,
+            )
+        )
+        jobs.append(service.create(NewJob(audio_id=audio["id"], request_id=f"request-{n}")))
     for job in jobs:
         service.step(job["id"])
-    assert all(service.require(job["id"])["state"] == "running" for job in jobs)
+    assert all(service.require(job["id"])["state"] == "waiting_result" for job in jobs)
     assert service.provider.submit.call_count == 20
     assert "processing_concurrency" not in catalog.settings()
     assert service.records.list("slot")["items"] == []
@@ -374,7 +384,7 @@ def test_real_worker_process_dry_run_and_single_instance_lock(tmp_path, monkeypa
         worker.close()
 
 
-def test_failed_cloud_work_requires_explicit_recovery_or_reprocess(system, tmp_path):
+def test_legacy_uncertain_work_is_reused_as_waiting(system, tmp_path):
     service, _, cloud = system
     audio = register(service)
     remote = service.create(NewJob(audio_id=audio["id"], request_id="failed-original"))
@@ -382,8 +392,8 @@ def test_failed_cloud_work_requires_explicit_recovery_or_reprocess(system, tmp_p
     service.save(remote)
     store = LocalStore(tmp_path)
     job = store.create("parse", [{"id": identity(URL)}], StudioSettings().model_dump())
-    with pytest.raises(ValueError, match="恢复"):
-        execute(store, job, job["items"][0], cloud)
+    result = execute(store, job, job["items"][0], cloud)
+    assert result["remote_ids"] == [remote["id"]]
     assert len(cloud.all("jobs")) == 1
 
 
@@ -392,7 +402,7 @@ def test_completed_results_are_reused_until_force_selected(system, tmp_path):
     audio = register(service)
     remote = service.create(NewJob(audio_id=audio["id"], request_id="completed-original"))
     service.step(remote["id"])
-    service.step(remote["id"])
+    service.query(remote["id"])
     store = LocalStore(tmp_path)
     settings = StudioSettings().model_dump()
     settings["parser"]["model"] = "paraformer-v2"

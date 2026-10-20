@@ -174,7 +174,15 @@ def execute(store, job, item, cloud, download=None, uploader=None):
                 (
                     j
                     for j in candidates
-                    if j["state"] in {"queued", "submitting", "running", "exporting"}
+                    if j["state"]
+                    in {
+                        "queued",
+                        "submitting",
+                        "running",
+                        "waiting_result",
+                        "needs_attention",
+                        "exporting",
+                    }
                     or (j["state"] == "completed" and j.get("raw_key"))
                 ),
                 None,
@@ -182,10 +190,6 @@ def execute(store, job, item, cloud, download=None, uploader=None):
             if reusable and not job["force"]:
                 remote_ids[aid] = reusable["id"]
             else:
-                if candidates and not job["force"]:
-                    raise ValueError(
-                        "已有失败或待确认的云端任务，请先恢复该任务；新建付费解析需勾选重新处理。"
-                    )
                 # Stable across process death, HTTP response loss, cancel/resume and retry.
                 request = {
                     "audio_id": aid,

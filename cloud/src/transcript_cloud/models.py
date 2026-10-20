@@ -66,6 +66,12 @@ NewJob.model_rebuild()
 class Recovery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     task_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,200}$")
+    request_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{8,80}$")
+
+
+class QueryTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    submission_id: str | None = Field(default=None, pattern=r"^(?:[a-f0-9]{32}|legacy)$")
 
 
 class Dismissal(BaseModel):
@@ -80,6 +86,7 @@ class Settings(BaseModel):
     flow: str
     panel_token: str = Field(min_length=24)
     dashscope_key: str = ""
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com/api/v1"
     job_timeout: int = 24 * 3600
 
     @classmethod

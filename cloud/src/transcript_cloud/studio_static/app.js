@@ -37,7 +37,7 @@ const stageNames = {
   pipeline: "完整流程",
   discover: "解析合集",
 };
-const activeStates = ["queued", "running", "pausing", "cancelling"];
+const activeStates = ["queued", "running", "waiting", "pausing", "cancelling"];
 let toastTimer;
 function toast(message, error = false) {
   const node = $("#toast");
@@ -285,15 +285,48 @@ function renderSelection() {
 }
 function controls(job) {
   const button = (action, label) => `<button data-control="${action}" data-job="${job.id}">${label}</button>`;
-  if (job.cloud) return `<div class="job-controls">${["failed", "needs_attention"].includes(job.remote_state) ? button("retry", "重试已保存任务") + button("recover", "恢复提供方任务 ID") + button("dismiss", "检查后标记已处理") : ["queued", "submitting", "running", "exporting"].includes(job.remote_state) ? button("resume", "恢复停滞工作流") : ""}</div>`;
+  if (job.cloud) {
+    const waiting = ["waiting_result", "needs_attention", "running"].includes(job.remote_state);
+    const pendingAttempts = (job.submissions || []).some(a => ["submitting", "waiting_result"].includes(a.state));
+    return `<div class="job-controls">${
+      waiting && job.task_id ? button("query", "查询提供方状态") : ""
+    }${waiting || job.remote_state === "failed"
+      ? button(job.has_result ? "retry" : "resubmit", job.has_result ? "重试导出" : "手动重新提交") : ""
+    }${waiting && !job.task_id ? button("recover", "补充提供方任务 ID") : ""
+    }${waiting || job.remote_state === "failed" || (job.remote_state === "completed" && pendingAttempts)
+      ? button("dismiss", "停止等待") : ""
+    }${["queued", "submitting", "exporting"].includes(job.remote_state) ? button("resume", "恢复工作流") : ""}</div>`;
+  }
   return `<div class="job-controls">${["queued", "running"].includes(job.state) ? button("pause", "暂停") : ""}${job.state === "paused" ? button("resume", "继续") : ""}${["failed", "cancelled"].includes(job.state) ? button("retry", "重试未完成项") : ""}${["queued", "running", "paused", "pausing"].includes(job.state) ? button("cancel", "取消") : ""}</div>`;
+}
+function elapsed(job) {
+  const start = job.cloud ? (job.submitted_at * 1000) : Date.parse(job.created);
+  const stopped = ["completed", "failed", "cancelled"].includes(job.state);
+  const end = job.finished_at ? job.finished_at * 1000 : stopped && job.updated ? Date.parse(job.updated) : Date.now();
+  if (!Number.isFinite(start)) return "";
+  const minutes = Math.max(0, Math.floor((end - start) / 60000));
+  return `${stopped ? "用时" : "已等待"} ${minutes < 1 ? "不足 1 分钟" : minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`}`;
+}
+function renderSubmissions(job) {
+  if (!job.cloud || !job.submissions?.length) return "";
+  const labels = {queued: "等待提交", submitting: "提交中", waiting_result: "等待完成通知",
+    succeeded: "成功", failed: "失败", abandoned: "已停止等待", superseded: "已有结果，无需提交"};
+  return `<div class="detail-section"><h3>提交记录</h3><p class="muted">首个成功结果用于此任务。其他提交的迟到结果保留记录，不会替换已选结果。不会自动重新提交。</p>${
+    job.submissions.map((a, index) => `<div class="item-row">
+      <strong>第 ${index + 1} 次提交 · ${labels[a.state] || esc(a.state)}</strong>
+      ${a.id === job.winner_submission ? badge("已采用", "green") : a.state === "succeeded" ? badge("额外成功结果", "orange") : ""}
+      <p>${a.started ? date(a.started * 1000) : "尚未发出"}${a.finished ? ` → ${date(a.finished * 1000)}` : ""}</p>
+      <p class="muted">任务 ID：${esc(a.task_id || "未收到；等待完成通知")}</p>
+      ${a.task_id && ["waiting_result", "submitting"].includes(a.state) ? `<button data-control="query" data-job="${job.id}" data-submission="${a.id}">查询此提交</button>` : ""}
+    </div>`).join("")
+  }</div>`;
 }
 function renderJobs() {
   $("#jobs-list").innerHTML = state.jobs.length
     ? state.jobs
         .map(
           (j) =>
-            `<article class="job-card"><div class="job-card-head"><button class="job-title" data-job-detail="${j.id}">${stageNames[j.kind]} <span class="muted">#${j.id.slice(-8)}</span></button>${statusBadge(j.state)}${j.dry_run ? badge("试运行", "orange") : ""}<time class="job-time">${date(j.created)}</time></div><div class="job-meta"><span>已完成 ${j.completed} / ${j.total}${j.failed ? ` · ${j.failed} 项失败` : ""}</span><span>${Math.round(j.progress || 0)}%</span></div>${progress(j.progress)}<div class="job-bottom"><small>${j.state === "pausing" ? "当前资源处理完成后暂停。" : j.state === "paused" ? "可随时继续，已完成的资源会保留。" : j.state === "failed" ? "打开详情查看错误；重试仅处理未完成的资源。" : "任务配置与进度已保存。"}</small>${controls(j)}<button class="text-button" data-job-detail="${j.id}">查看详情 →</button></div></article>`,
+            `<article class="job-card"><div class="job-card-head"><button class="job-title" data-job-detail="${j.id}">${stageNames[j.kind]} <span class="muted">#${j.id.slice(-8)}</span></button>${statusBadge(j.state)}${j.dry_run ? badge("试运行", "orange") : ""}<time class="job-time">${date(j.created)} · ${elapsed(j)}</time></div><div class="job-meta"><span>已完成 ${j.completed} / ${j.total}${j.failed ? ` · ${j.failed} 项失败` : ""}</span><span>${Math.round(j.progress || 0)}%</span></div>${progress(j.progress)}<div class="job-bottom"><small>${j.state === "pausing" ? "当前资源处理完成后暂停。" : j.state === "paused" ? "可随时继续，已完成的资源会保留。" : j.state === "failed" ? "打开详情查看错误；重试仅处理未完成的资源。" : "任务配置与进度已保存。"}</small>${controls(j)}<button class="text-button" data-job-detail="${j.id}">查看详情 →</button></div></article>`,
         )
         .join("")
     : `<div class="empty-jobs"><div class="empty-icon">☷</div><h2>还没有任务</h2><p>在资源库中选择资源，即可创建下载、转录或导出任务。</p><button data-nav="library">前往资源中心 →</button></div>`;
@@ -387,7 +420,7 @@ async function renderJobDetail(id) {
     ? "试运行 · 不修改资源"
     : "任务详情";
   $("#detail-content").innerHTML =
-    `<div class="job-card-head">${statusBadge(job.state)}<span class="muted">${date(job.created)}</span></div><div class="job-bottom">${controls(job)}<small>暂停在本地阶段结束后生效；取消终止本地进程。已提交的云端任务继续运行。</small></div><div class="detail-section"><h3>资源与进度</h3>${job.items.map((i) => `<div class="item-row"><div class="item-row-head"><strong>${esc(i.title || job.config.collection?.name || "合集解析")}</strong>${statusBadge(i.state)}</div>${progress(i.progress)}<p>${esc(i.stage ? stageNames[i.stage] + " · " : "")}${esc(messageZh(i.message) || "等待工作进程处理")}</p>${job.dry_run && i.state === "completed" ? renderPlan(i.result) : ""}${job.kind === "discover" && !job.dry_run && i.state === "completed" ? `<p>新增 ${i.result.added} 个资源 · ${i.result.existing} 个已存在。</p>` : ""}<div class="item-actions"><button data-log="${i.id}">查看日志</button>${i.resource_id ? `<button data-resource="${i.resource_id}">打开资源</button>` : ""}</div></div>`).join("")}</div><div class="detail-section"><h3>任务动态</h3><ul class="events">${job.events.map((e) => `<li><time>${date(e.created)}</time>${esc(messageZh(e.message))}</li>`).join("")}</ul></div><div class="detail-section"><h3>任务配置快照</h3><pre>${esc(JSON.stringify(configZh(job.config), null, 2))}</pre></div>`;
+    `<div class="job-card-head">${statusBadge(job.state)}<span class="muted">${date(job.created)} · ${elapsed(job)}</span></div><div class="job-bottom">${controls(job)}<small>暂停在本地阶段结束后生效；取消终止本地进程。已提交的云端任务继续运行。</small></div><div class="detail-section"><h3>资源与进度</h3>${job.items.map((i) => `<div class="item-row"><div class="item-row-head"><strong>${esc(i.title || job.config.collection?.name || "合集解析")}</strong>${statusBadge(i.state)}</div>${progress(i.progress)}<p>${esc(i.stage ? stageNames[i.stage] + " · " : "")}${esc(messageZh(i.message) || "等待工作进程处理")}</p>${job.dry_run && i.state === "completed" ? renderPlan(i.result) : ""}${job.kind === "discover" && !job.dry_run && i.state === "completed" ? `<p>新增 ${i.result.added} 个资源 · ${i.result.existing} 个已存在。</p>` : ""}<div class="item-actions"><button data-log="${i.id}">查看日志</button>${i.resource_id ? `<button data-resource="${i.resource_id}">打开资源</button>` : ""}</div></div>`).join("")}</div>${renderSubmissions(job)}<div class="detail-section"><h3>任务动态</h3><ul class="events">${job.events.map((e) => `<li><time>${date(e.created)}</time>${esc(messageZh(e.message))}</li>`).join("")}</ul></div><div class="detail-section"><h3>任务配置快照</h3><pre>${esc(JSON.stringify(configZh(job.config), null, 2))}</pre></div>`;
 }
 function renderPlan(result) {
   if (result.steps)
@@ -491,8 +524,13 @@ document.addEventListener("click", async (event) => {
     if (d.control) {
       target.disabled = true;
       let action = d.control, body;
-      if (action === "recover") { const id = prompt("输入已在百炼确认的提供方任务 ID："); if (!id) return; body = {task_id: id.trim()}; action = "retry"; }
-      if (action === "dismiss") { if (!confirm("已检查百炼任务状态？标记已处理不会取消或退款已提交的任务。")) return; body = {checked_provider: true}; }
+      if (action === "query") body = {submission_id: d.submission || null};
+      if (action === "resubmit") {
+        if (!confirm("原提交仍可能完成。重新提交可能产生另一笔费用，是否继续？")) { target.disabled = false; return; }
+        body = {request_id: crypto.randomUUID()}; action = "retry";
+      }
+      if (action === "recover") { const id = prompt("输入已在百炼确认的提供方任务 ID："); if (!id) { target.disabled = false; return; } body = {task_id: id.trim()}; action = "retry"; }
+      if (action === "dismiss") { if (!confirm("停止等待后将忽略这些未完成提交的后续结果。这不会取消或退款百炼任务。是否已检查提供方状态？")) { target.disabled = false; return; } body = {checked_provider: true}; }
       await post(`/jobs/${d.job}/${action}`, body);
       toast("操作已提交");
       await refresh();

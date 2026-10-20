@@ -19,7 +19,7 @@ def completed(service):
     audio = register(service)
     job = service.create(NewJob(audio_id=audio["id"], request_id="cleanup-test"))
     service.step(job["id"])
-    service.step(job["id"])
+    service.query(job["id"])
     return audio, service.require(job["id"])
 
 
@@ -31,7 +31,9 @@ def test_delete_audio_preserves_results_and_reexport(system):
     service, catalog, _ = system
     audio, job = completed(service)
     cleanup(catalog, request())
-    service.artifacts.delete.assert_called_once_with(audio["key"])
+    deleted = {c.args[0] for c in service.artifacts.delete.call_args_list}
+    assert audio["key"] in deleted
+    assert job["submissions"][0]["source_key"] in deleted
     row = catalog.snapshot()["resources"][0]
     assert row["audio"] == [] and row["parsed_complete"] and row["exported_complete"]
     assert row["audio_deleted_count"] == 1
@@ -64,7 +66,9 @@ def test_cleanup_all_export_revisions(system, category):
         assert service.require(job["id"])["outputs"]
 
 
-@pytest.mark.parametrize("state", ["queued", "running", "needs_attention", "exporting"])
+@pytest.mark.parametrize(
+    "state", ["queued", "running", "needs_attention", "waiting_result", "exporting"]
+)
 def test_active_jobs_block_cleanup(system, state):
     service, catalog, _ = system
     _, job = completed(service)
@@ -101,7 +105,7 @@ def test_shared_audio_requires_all_resources(system):
     with pytest.raises(Conflict):
         cleanup(catalog, request())
     cleanup(catalog, request(ids=[identity(URL), identity(other)]))
-    service.artifacts.delete.assert_called_once()
+    assert service.artifacts.delete.call_count == 2  # Source and per-attempt correlation copy.
 
 
 def test_pending_submission_and_versioned_bucket_block(system):

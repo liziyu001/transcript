@@ -84,6 +84,20 @@ def test_templates_have_no_hosting_or_obsolete_limits(tmp_path):
     assert not (tmp_path / "TranscriptDomain.json").exists()
     storage = json.loads((tmp_path / "TranscriptStorage.json").read_text())
     assert all(r["DeletionPolicy"] == "Retain" for r in storage["Resources"].values())
+    rule = app["Resources"]["CompletionEvents"]["Properties"]
+    assert rule["FilterPattern"] == {
+        "source": ["acs.dashscope"],
+        "type": ["dashscope:System:AsyncTaskFinish"],
+    }
+    target = rule["Targets"][0]
+    assert target["PushRetryStrategy"] == "EXPONENTIAL_DECAY_RETRY"
+    assert target["DeadLetterQueue"]["Arn"] == {"Fn::GetAtt": ["EventDeadLetters", "ARN.WithSlash"]}
+    assert any(p["ResourceKey"] == "Token" for p in target["ParamList"])
+    assert app["Resources"]["EventDeadLetters"]["Properties"]["MessageRetentionPeriod"] == 604800
+    for function in ("Api", "Worker"):
+        assert (
+            "TC_DASHSCOPE_KEY" in app["Resources"][function]["Properties"]["EnvironmentVariables"]
+        )
 
 
 class FakeROS:

@@ -48,7 +48,7 @@ def prepare(service, catalog):
         aids.append(audio["id"])
         job = service.create(NewJob(audio_id=audio["id"], request_id="bundle-test"))
         service.step(job["id"])
-        service.step(job["id"])
+        service.query(job["id"])
     catalog.edit(identity(URL), ResourceEdit(audio_ids=aids))
     return aids
 
@@ -76,9 +76,11 @@ def test_multiple_collections_and_missing_formats(system):
     aids = prepare(service, catalog)
     other = "https://space.bilibili.com/123/lists/789?type=series"
     catalog.import_batch(ImportBatch(entries=[{"url": URL}], collection_url=other, name="课程合集"))
+    newer = max(j["created"] for j in service._all_jobs()) + 1
+    service.clock = lambda: newer
     latest = service.create(NewJob(audio_id=aids[0], request_id="new-export"))
     service.step(latest["id"])
-    service.step(latest["id"])
+    service.query(latest["id"])
     latest = service.require(latest["id"])
     latest["outputs"].pop("vtt")
     service.save(latest)

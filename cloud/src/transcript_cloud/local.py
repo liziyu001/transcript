@@ -1,6 +1,7 @@
 """Compose Studio: cloud metadata and local scraping, with no Whisper dependency."""
 
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,23 +44,55 @@ class JobRequest(BaseModel):
 class RecoveryRequest(BaseModel):
     task_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,200}$")
     checked_provider: bool = False
+    request_id: str | None = None
+    submission_id: str | None = None
 
 
 def remote_job(job):
+    remote_state = job["state"]
+    if remote_state == "needs_attention" or (
+        remote_state == "submitting" and job.get("lease_until", 0) <= time.time()
+    ):
+        remote_state = "waiting_result"
     state = {
         "submitting": "running",
         "exporting": "running",
-        "needs_attention": "failed",
+        "needs_attention": "waiting",
+        "waiting_result": "waiting",
         "dismissed": "cancelled",
-    }.get(job["state"], job["state"])
+    }.get(remote_state, remote_state)
     created = datetime.fromtimestamp(job["created"], timezone.utc).isoformat()
     return {
         "id": "cloud-" + job["id"],
         "kind": "cloud",
         "cloud": True,
-        "remote_state": job["state"],
+        "remote_state": remote_state,
         "state": state,
         "created": created,
+        "updated": datetime.fromtimestamp(
+            job.get("updated", job["created"]), timezone.utc
+        ).isoformat(),
+        "submitted_at": job.get("submitted_at", job.get("updated", job["created"])),
+        "finished_at": job.get("finished_at"),
+        "task_id": job.get("task_id"),
+        "has_result": bool(job.get("raw_key")),
+        "winner_submission": job.get("winner_submission"),
+        "submissions": [
+            {
+                k: a[k]
+                for k in (
+                    "id",
+                    "state",
+                    "task_id",
+                    "started",
+                    "finished",
+                    "last_checked",
+                    "provider_status",
+                )
+                if k in a
+            }
+            for a in job.get("submissions", [])
+        ],
         "config": {"parser": job["options"], "output": job.get("output", {})},
         "dry_run": False,
         "events": [],
@@ -70,7 +103,13 @@ def remote_job(job):
                 "state": state,
                 "progress": 100 if state == "completed" else 0,
                 "stage": "parse",
-                "message": job.get("error") or "云端任务持续运行，无需保持本机在线。",
+                "message": job.get("error")
+                if job["state"] == "failed"
+                else "等待百炼完成通知；不会自动重新提交。"
+                if state == "waiting"
+                else "转录结果已保存。"
+                if state == "completed"
+                else "云端任务持续运行，无需保持本机在线。",
                 "result": {"task_id": job.get("task_id"), "outputs": job.get("outputs", {})},
             }
         ],
@@ -258,7 +297,7 @@ def create_app(data_dir=None, cloud=None, start_worker=True):
     @app.post("/api/jobs/{jid}/{action}")
     def control(jid: str, action: str, body: RecoveryRequest | None = None):
         if jid.startswith("cloud-"):
-            if action not in {"retry", "resume", "dismiss"}:
+            if action not in {"retry", "resume", "dismiss", "query"}:
                 raise ValueError("不支持此云端操作。")
             request = (body or RecoveryRequest()).model_dump()
             if action == "dismiss" and not request["checked_provider"]:
@@ -268,7 +307,9 @@ def create_app(data_dir=None, cloud=None, start_worker=True):
                 f"/jobs/{jid[6:]}/{action}",
                 {"checked_provider": True}
                 if action == "dismiss"
-                else {"task_id": request["task_id"]}
+                else {"submission_id": request["submission_id"]}
+                if action == "query"
+                else {"task_id": request["task_id"], "request_id": request["request_id"]}
                 if action == "retry"
                 else None,
             )
@@ -282,7 +323,7 @@ def create_app(data_dir=None, cloud=None, start_worker=True):
         if iid.startswith("cloud-"):
             remote = cloud.request("GET", "/studio/jobs/" + iid[6:])
             return {
-                "text": f"状态：{remote['state']}\n任务 ID：{remote.get('task_id') or '尚未提交'}\n"
+                "text": f"状态：{remote['state']}\n任务 ID：{remote.get('task_id') or '未收到提供方任务 ID'}\n"
                 + remote.get("error", "")
             }
         if not any(i["id"] == iid for j in store.jobs() for i in j["items"]):

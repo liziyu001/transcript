@@ -10,6 +10,10 @@ class ProviderError(RuntimeError):
     pass
 
 
+class SubmissionRejected(ProviderError):
+    """An explicit client-error response; no automatic paid retry."""
+
+
 def normalize(document, title, source_url="", language="auto"):
     """Extracted from the local API parser; provider milliseconds become seconds."""
     tracks = document.get("transcripts")
@@ -50,20 +54,27 @@ def normalize(document, title, source_url="", language="auto"):
 class DashScope:
     BASE = "https://dashscope.aliyuncs.com/api/v1"
 
-    def __init__(self, key, client=None):
+    def __init__(self, key, client=None, base_url=None):
         if not key:
             raise ValueError("TC_DASHSCOPE_KEY is required for recognition")
         self.key = key
+        self.base_url = (base_url or self.BASE).rstrip("/")
         self.client = client or httpx.Client(timeout=httpx.Timeout(45, connect=10))
 
     def request(self, method, path, **kwargs):
         try:
             response = self.client.request(
                 method,
-                self.BASE + path,
+                self.base_url + path,
                 headers={"Authorization": "Bearer " + self.key, "X-DashScope-Async": "enable"},
                 **kwargs,
             )
+            if (
+                method == "POST"
+                and 400 <= response.status_code < 500
+                and response.status_code != 408
+            ):
+                raise SubmissionRejected("Provider rejected submission")
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError):

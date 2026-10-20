@@ -3,6 +3,7 @@ const statusNames = {
   queued: "排队中",
   running: "运行中",
   pending: "待处理",
+  waiting: "等待结果",
   completed: "已完成",
   failed: "失败",
   paused: "已暂停",

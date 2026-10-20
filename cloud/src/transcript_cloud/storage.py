@@ -148,6 +148,10 @@ class Artifacts:
     def put_json(self, key, data):
         self.put(key, json.dumps(data, ensure_ascii=False))
 
+    def copy_audio(self, source, destination):
+        # A unique object path is echoed by provider results, independent of URL signing.
+        self.bucket().copy_object(self.settings.bucket, source, destination)
+
     def get_json(self, key):
         return json.loads(self.bucket().get_object(key).read())
 
@@ -162,8 +166,9 @@ class Artifacts:
         import re
 
         if not re.fullmatch(
-            r"audio/[a-f0-9]{64}/source\.[a-z0-9]{1,8}|"
-            r"results/[a-f0-9]{32}/(?:raw\.json|exports/[1-9][0-9]*/transcript\.(?:json|txt|srt|vtt))",
+            r"audio/[a-f0-9]{64}/(?:source|submissions/[a-f0-9]{32})\.[a-z0-9]{1,8}|"
+            r"results/[a-f0-9]{32}/(?:raw\.json|submissions/(?:[a-f0-9]{32}|legacy)/raw\.json|"
+            r"exports/[1-9][0-9]*/transcript\.(?:json|txt|srt|vtt))",
             key,
         ):
             raise ValueError("拒绝删除非媒体文件路径。")

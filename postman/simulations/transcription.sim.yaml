@@ -1,0 +1,5 @@
+simulation: transcription-events
+routing: path
+mocks:
+  - routeKey: dashscope
+    path: ../mocks/dashscope/default.js

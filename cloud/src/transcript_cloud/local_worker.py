@@ -99,9 +99,7 @@ class Worker:
                     return
                 if all(r and r["state"] == "completed" for r in remote):
                     target.update(state="completed", progress=100, message="云端解析与导出已完成。")
-                elif any(
-                    r and r["state"] in {"failed", "needs_attention", "dismissed"} for r in remote
-                ):
+                elif any(r and r["state"] in {"failed", "dismissed"} for r in remote):
                     target.update(
                         state="failed", message="云端任务需要处理，请在云端任务详情中恢复或重试。"
                     )

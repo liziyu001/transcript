@@ -164,7 +164,10 @@ def synth(outdir, existing_ots=False):
                 "TableName": "transcript_records",
                 "TimeToLive": -1,
                 "MaxVersions": 1,
-                "PrimaryKey": [{"Name": "kind", "Type": "STRING"}, {"Name": "id", "Type": "STRING"}],
+                "PrimaryKey": [
+                    {"Name": "kind", "Type": "STRING"},
+                    {"Name": "id", "Type": "STRING"},
+                ],
                 "ReservedThroughput": {"Read": 0, "Write": 0},
             },
             retain=True,
@@ -216,7 +219,13 @@ def synth(outdir, existing_ots=False):
             ["oss:GetObject"],
             [sub("acs:oss:*:*:${BucketName}/audio/*"), sub("acs:oss:*:*:${BucketName}/results/*")],
         ),
-        statement(["oss:PutObject"], [sub("acs:oss:*:*:${BucketName}/results/*")]),
+        statement(
+            ["oss:PutObject"],
+            [
+                sub("acs:oss:*:*:${BucketName}/results/*"),
+                sub("acs:oss:*:*:${BucketName}/audio/*/submissions/*"),
+            ],
+        ),
         statement(
             ["log:PostLogStoreLogs"],
             [
@@ -271,8 +280,8 @@ def synth(outdir, existing_ots=False):
         ("Worker", worker_role, "worker"),
     ]:
         env = dict(environment)
-        if name == "Worker":
-            env["TC_DASHSCOPE_KEY"] = model_key
+        # API handles completion downloads and explicit manual queries too.
+        env["TC_DASHSCOPE_KEY"] = model_key
         function_resource = resource(
             stack,
             name,
@@ -333,6 +342,52 @@ def synth(outdir, existing_ots=False):
         },
     )
     flow.add_override("DependsOn", ["Worker", "FlowRole"])
+    resource(
+        stack,
+        "EventDeadLetters",
+        "ALIYUN::MNS::Queue",
+        {"QueueName": sub("${Prefix}-completion-deadletters"), "MessageRetentionPeriod": 604800},
+    )
+    callback = {
+        "Fn::Join": [
+            "",
+            [{"Fn::GetAtt": [trigger.logical_id, "UrlInternet"]}, "/api/events/dashscope"],
+        ]
+    }
+    events = resource(
+        stack,
+        "CompletionEvents",
+        "ALIYUN::EventBridge::Rule",
+        {
+            "RuleName": sub("${Prefix}-completion"),
+            "EventBusName": "default",
+            "Status": "ENABLE",
+            "FilterPattern": {
+                "source": ["acs.dashscope"],
+                "type": ["dashscope:System:AsyncTaskFinish"],
+            },
+            "Targets": [
+                {
+                    "Id": "transcript-completion",
+                    "Type": "https",
+                    "Endpoint": callback,
+                    "PushRetryStrategy": "EXPONENTIAL_DECAY_RETRY",
+                    "DeadLetterQueue": {
+                        "Arn": {"Fn::GetAtt": ["EventDeadLetters", "ARN.WithSlash"]}
+                    },
+                    "ParamList": [
+                        {"ResourceKey": "url", "Form": "CONSTANT", "Value": callback},
+                        {"ResourceKey": "Body", "Form": "ORIGINAL", "Value": ""},
+                        {"ResourceKey": "Network", "Form": "CONSTANT", "Value": "PublicNetwork"},
+                        {"ResourceKey": "Token", "Form": "CONSTANT", "Value": token},
+                    ],
+                }
+            ],
+        },
+    )
+    events.add_override("DependsOn", ["Http", "EventDeadLetters"])
+    output(stack, "CompletionCallback", callback)
+    output(stack, "CompletionDeadLetters", {"Fn::GetAtt": ["EventDeadLetters", "QueueName"]})
     output(stack, "ApiUrl", {"Fn::GetAtt": [trigger.logical_id, "UrlInternet"]})
     output(stack, "FlowName", sub("${Prefix}-parse"))
 

@@ -5,7 +5,7 @@ import hmac
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .models import AudioRegistration, Dismissal, NewJob, Recovery, Settings
+from .models import AudioRegistration, Dismissal, NewJob, QueryTask, Recovery, Settings
 from .service import Service
 from .storage import Artifacts, Conflict, Flows, Records
 
@@ -17,7 +17,9 @@ def make_service(settings, context=None, worker=False):
         Records(settings, context),
         Artifacts(settings, context),
         Flows(settings, context),
-        DashScope(settings.dashscope_key) if worker else None,
+        DashScope(settings.dashscope_key, base_url=settings.dashscope_base_url)
+        if settings.dashscope_key
+        else None,
         settings,
     )
 
@@ -80,7 +82,51 @@ def create_app(service=None, settings=None):
 
     @app.post("/api/jobs/{job_id}/retry", dependencies=auth)
     def retry(job_id: str, body: Recovery):
-        return service.retry(job_id, body.task_id)
+        return service.retry(job_id, body.task_id, body.request_id)
+
+    @app.post("/api/jobs/{job_id}/query", dependencies=auth)
+    def query(job_id: str, body: QueryTask):
+        return service.query(job_id, body.submission_id)
+
+    @app.post("/api/events/dashscope")
+    async def completion(request: Request):
+        # EventBridge HTTPS target's documented Token header, over TLS.
+        if not hmac.compare_digest(
+            request.headers.get("x-eventbridge-signature-token", ""), settings.panel_token
+        ):
+            raise HTTPException(401, "Invalid event token")
+        body = await request.json()
+        events = body if isinstance(body, list) else [body]
+        if not 1 <= len(events) <= 100 or not all(isinstance(e, dict) for e in events):
+            raise HTTPException(400, "Invalid event batch")
+        # Run synchronous cloud I/O off the ASGI loop.
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(lambda: [service.receive_event(e) for e in events])
+
+    @app.get("/api/events", dependencies=auth)
+    def event_inbox(cursor: str | None = None):
+        page = service.records.list("event", cursor)
+        return {
+            "cursor": page["cursor"],
+            "items": [
+                {
+                    "id": e["id"],
+                    "state": e["state"],
+                    "created": e["created"],
+                    "job_id": e.get("job_id"),
+                    "task_id": e["event"]["data"]["task_id"],
+                }
+                for e in page["items"]
+            ],
+        }
+
+    @app.post("/api/events/{event_id}/replay", dependencies=auth)
+    def replay_event(event_id: str):
+        receipt = service.records.get("event", event_id)
+        if not receipt:
+            raise HTTPException(404, "Event not found")
+        return service.receive_event(receipt["event"])
 
     @app.post("/api/jobs/{job_id}/resume", dependencies=auth)
     def resume(job_id: str):
