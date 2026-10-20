@@ -19,6 +19,9 @@ const state = {
   resources: [],
   collections: [],
   jobs: [],
+  jobStatus: "all",
+  jobsPage: 1,
+  jobsPageSize: 10,
   settings: null,
   importMode: "links",
   stage: "pipeline",
@@ -322,14 +325,27 @@ function renderSubmissions(job) {
   }</div>`;
 }
 function renderJobs() {
-  $("#jobs-list").innerHTML = state.jobs.length
-    ? state.jobs
+  const matching = state.jobs.filter(j => state.jobStatus === "all" || j.state === state.jobStatus);
+  const pages = Math.max(1, Math.ceil(matching.length / state.jobsPageSize));
+  state.jobsPage = Math.max(1, Math.min(state.jobsPage, pages));
+  const start = (state.jobsPage - 1) * state.jobsPageSize;
+  const visible = matching.slice(start, start + state.jobsPageSize);
+  $("#job-count").textContent = matching.length
+    ? `显示 ${start + 1}–${start + visible.length} / ${matching.length} 个任务${state.jobStatus !== "all" ? ` · 共 ${state.jobs.length} 个` : ""}`
+    : `0 个匹配任务 · 共 ${state.jobs.length} 个`;
+  $("#jobs-page-info").textContent = `第 ${state.jobsPage} / ${pages} 页`;
+  $("#jobs-prev-page").disabled = state.jobsPage <= 1;
+  $("#jobs-next-page").disabled = state.jobsPage >= pages;
+  $("#jobs-list").innerHTML = visible.length
+    ? visible
         .map(
           (j) =>
             `<article class="job-card"><div class="job-card-head"><button class="job-title" data-job-detail="${j.id}">${stageNames[j.kind]} <span class="muted">#${j.id.slice(-8)}</span></button>${statusBadge(j.state)}${j.dry_run ? badge("试运行", "orange") : ""}<time class="job-time">${date(j.created)} · ${elapsed(j)}</time></div><div class="job-meta"><span>已完成 ${j.completed} / ${j.total}${j.failed ? ` · ${j.failed} 项失败` : ""}</span><span>${Math.round(j.progress || 0)}%</span></div>${progress(j.progress)}<div class="job-bottom"><small>${j.state === "pausing" ? "当前资源处理完成后暂停。" : j.state === "paused" ? "可随时继续，已完成的资源会保留。" : j.state === "failed" ? "打开详情查看错误；重试仅处理未完成的资源。" : "任务配置与进度已保存。"}</small>${controls(j)}<button class="text-button" data-job-detail="${j.id}">查看详情 →</button></div></article>`,
         )
         .join("")
-    : `<div class="empty-jobs"><div class="empty-icon">☷</div><h2>还没有任务</h2><p>在资源库中选择资源，即可创建下载、转录或导出任务。</p><button data-nav="library">前往资源中心 →</button></div>`;
+    : state.jobs.length
+      ? `<div class="empty-jobs"><div class="empty-icon">☷</div><h2>没有符合此状态的任务</h2><p>选择其他状态，或切换到全部状态查看任务。</p></div>`
+      : `<div class="empty-jobs"><div class="empty-icon">☷</div><h2>还没有任务</h2><p>在资源库中选择资源，即可创建下载、转录或导出任务。</p><button data-nav="library">前往资源中心 →</button></div>`;
 }
 async function refresh() {
   if (state.loading) return;
@@ -679,6 +695,24 @@ $("#settings-form").addEventListener("submit", async (e) => {
   }
 });
 $("#detail-dialog").addEventListener("close", () => (state.detail = null));
+$("#job-status-filter").addEventListener("change", (e) => {
+  state.jobStatus = e.target.value;
+  state.jobsPage = 1;
+  renderJobs();
+});
+$("#jobs-prev-page").addEventListener("click", () => {
+  state.jobsPage--;
+  renderJobs();
+});
+$("#jobs-next-page").addEventListener("click", () => {
+  state.jobsPage++;
+  renderJobs();
+});
+$("#jobs-page-size").addEventListener("change", (e) => {
+  state.jobsPageSize = Number(e.target.value);
+  state.jobsPage = 1;
+  renderJobs();
+});
 $("#prev-page").addEventListener("click", () => {
   if (state.currentPage > 1) {
     state.currentPage--;

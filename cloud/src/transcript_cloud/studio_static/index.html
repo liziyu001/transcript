@@ -187,7 +187,36 @@
           </div>
           <span class="subtle-pill">本地采集队列 + 云端任务</span>
         </div>
+        <div class="jobs-toolbar">
+          <label for="job-status-filter">任务状态</label>
+          <select id="job-status-filter">
+            <option value="all">全部状态</option>
+            <option value="queued">排队中</option>
+            <option value="running">运行中</option>
+            <option value="waiting">等待结果</option>
+            <option value="completed">已完成</option>
+            <option value="failed">失败</option>
+            <option value="paused">已暂停</option>
+            <option value="pausing">正在暂停</option>
+            <option value="cancelled">已取消</option>
+            <option value="cancelling">正在取消</option>
+          </select>
+        </div>
         <div id="jobs-list"></div>
+        <footer class="table-footer jobs-footer">
+          <span id="job-count" aria-live="polite">0 个任务</span>
+          <div class="pagination">
+            <button id="jobs-prev-page" class="icon-button" aria-label="任务上一页" disabled>‹</button>
+            <span id="jobs-page-info">第 1 页</span>
+            <button id="jobs-next-page" class="icon-button" aria-label="任务下一页" disabled>›</button>
+            <select id="jobs-page-size" aria-label="每页任务数量">
+              <option value="10" selected>每页 10 条</option>
+              <option value="25">每页 25 条</option>
+              <option value="50">每页 50 条</option>
+              <option value="100">每页 100 条</option>
+            </select>
+          </div>
+        </footer>
       </section>
       <section id="settings-view" class="view" hidden>
         <div class="page-heading">
