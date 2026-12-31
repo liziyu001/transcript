@@ -153,6 +153,35 @@ def test_up_redeploy_down_up_preserves_storage_and_finds_stacks(config, monkeypa
     assert len(client.created) == 3 and client.created[-1].stack_name == "transcript-app"
 
 
+def test_identical_redeploy_refreshes_panel_only_for_ready_stack(config, monkeypatch):
+    manager, client = deployment(config, monkeypatch)
+    manager.up()
+    config.panel_env.reset_mock()
+    error = RuntimeError()
+    error.code = "NotSupported"
+    error.message = (
+        "code: 400, Update the completely same stack transcript-app is not supported. "
+        "request id: example"
+    )
+    client.update_stack = Mock(side_effect=error)
+    manager.up()
+    config.panel_env.assert_called_once_with("https://api.example.test")
+
+    client.stacks["2"]["Status"] = "ROLLBACK_COMPLETE"
+    with pytest.raises(ValueError, match="ROLLBACK_COMPLETE"):
+        manager.up()
+
+
+def test_other_unsupported_updates_still_fail(config, monkeypatch):
+    manager, client = deployment(config, monkeypatch)
+    manager.up()
+    error = RuntimeError("Changing resource type is not supported.")
+    error.code = "NotSupported"
+    client.update_stack = Mock(side_effect=error)
+    with pytest.raises(RuntimeError, match="Changing resource type"):
+        manager.up()
+
+
 def test_mismatched_storage_config_cannot_redeploy_or_destroy(config, monkeypatch):
     manager, client = deployment(config, monkeypatch)
     manager.up()
