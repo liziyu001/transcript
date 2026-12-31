@@ -38,7 +38,7 @@ Credentials come directly from the env file: no temporary shell variables, CLI l
 | Command | Effect |
 | --- | --- |
 | `python cloudctl.py up` | Build and create/update compute; ensure storage exists |
-| `python cloudctl.py redeploy` | Same as `up`; update code/config in place |
+| `uv run python cloudctl.py redeploy` | Same as `up`; if unchanged, verify stack status and refresh the panel configuration |
 | `python cloudctl.py build` | Build templates and Linux ZIP, without cloud calls |
 | `python cloudctl.py up --no-build` | Deploy last build; reject changed source/dependencies |
 | `python cloudctl.py status` | Show discovered stack status |

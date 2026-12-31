@@ -151,7 +151,8 @@ class Deployment:
             "TimeoutInMinutes": 30,
             "ClientToken": uuid.uuid4().hex,
         }
-        print(f"Applying {self.config.prefix}-{kind} in {self.config.region}", flush=True)
+        name = f"{self.config.prefix}-{kind}"
+        print(f"Applying {name} in {self.config.region}", flush=True)
         if existing:
             request["StackId"] = existing["StackId"]
             if existing["Status"] == "CREATE_FAILED":
@@ -164,17 +165,16 @@ class Deployment:
                 try:
                     self.client.update_stack(models.UpdateStackRequest().from_map(request))
                 except Exception as exc:
-                    if getattr(exc, "code", "") not in {
-                        "StackNotChanged",
-                        "NotSupported.UpdateOperation",
-                    }:
+                    code = getattr(exc, "code", "")
+                    unchanged = f"Update the completely same stack {name} is not supported."
+                    if code != "StackNotChanged" and not (
+                        code == "NotSupported" and unchanged in str(getattr(exc, "message", exc))
+                    ):
                         raise
-                    # Only a documented no-op can be accepted; unsupported changes fail.
-                    if getattr(exc, "code", "") != "StackNotChanged":
-                        raise
+                    print(f"{name} unchanged; checking stack status.", flush=True)
             stack_id = existing["StackId"]
         else:
-            request.update(StackName=f"{self.config.prefix}-{kind}", DisableRollback=True)
+            request.update(StackName=name, DisableRollback=True)
             stack_id = self.client.create_stack(
                 models.CreateStackRequest().from_map(request)
             ).body.stack_id

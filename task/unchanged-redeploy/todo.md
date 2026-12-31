@@ -1,0 +1,2 @@
+- [x] Handle identical updates without masking rollback or other errors; run deployment tests and lint.
+- [x] Verify `uv run python cloudctl.py redeploy` against the unchanged stack and check the API.
